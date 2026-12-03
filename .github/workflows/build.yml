@@ -1,15 +1,20 @@
 name: Build and Test
 on:
   push:
-    branches-ignore:
-      - release
-  # Branches of this repository are already built on push: only pull requests
-  # from forks run here (see the `versionning` job), so they get CI too.
+    branches:
+      - main
   pull_request:
+
+# A pull request is checked out from its head repository, which is a fork's
+# for a pull request from a fork. The commit, not the branch: a branch name
+# resolves when each checkout runs, so jobs could build different commits if
+# the branch moves during the run.
+env:
+  REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+  REFERENCE: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   versionning:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -18,10 +23,18 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.ref }}
+        repository: ${{ env.REPOSITORY }}
+        ref: ${{ env.REFERENCE }}
         fetch-tags: true
         fetch-depth: 0
-    
+
+    # The checkout above is detached, and zerv takes the pre-release label from
+    # the branch name. Name the pinned commit after the branch it was built for.
+    - name: Restore the branch name
+      env:
+        BRANCH: ${{ github.head_ref || github.ref_name }}
+      run: git checkout -B "$BRANCH"
+
     - name: Setup zerv
       uses: taiki-e/install-action@7646916979096be288829d3d80a5e43636357a04 # v2
       with:
@@ -41,7 +54,8 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.ref }}
+        repository: ${{ env.REPOSITORY }}
+        ref: ${{ env.REFERENCE }}
 
     - name: Restore dependencies
       run: dotnet restore
@@ -61,7 +75,8 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.ref }}
+        repository: ${{ env.REPOSITORY }}
+        ref: ${{ env.REFERENCE }}
         submodules: true
 
     - name: Restore dependencies
@@ -77,8 +92,8 @@ jobs:
       run: dotnet test Tests/Tests.csproj -c Release --verbosity normal
 
   publish:
-    # Pull requests from forks get no secrets: never publish from a pull request.
-    if: github.event_name == 'push'
+    # A pull request from a fork gets no secrets: publish only from this repository.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     needs:
     - versionning
     - runTests
@@ -87,7 +102,8 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.ref }}
+        repository: ${{ env.REPOSITORY }}
+        ref: ${{ env.REFERENCE }}
 
     - name: Pack the package VERSION
       run: |
@@ -115,15 +131,16 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v3
       with:
-        ref: ${{ github.ref }}
+        repository: ${{ env.REPOSITORY }}
+        ref: ${{ env.REFERENCE }}
 
     - name: Set up Docker Buildx
       id: buildx
       uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3
 
-    # Pull requests from forks get no secrets: build the image, but do not log in nor push.
+    # A pull request from a fork gets no secrets: build the image, but do not log in nor push.
     - name: login
-      if: github.event_name == 'push'
+      if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
       uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3
       with:
         username: ${{ secrets.DOCKER_HUB_LOGIN }}
@@ -140,6 +157,6 @@ jobs:
         platforms: |
           linux/arm64
           linux/amd64
-        push: ${{ github.event_name == 'push' }}
+        push: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         tags: |
             dockerhubaneo/armonik-dynamic-dotnet-worker:${{ needs.versionning.outputs.version }}
