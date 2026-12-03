@@ -3,9 +3,13 @@ on:
   push:
     branches-ignore:
       - release
+  # Branches of this repository are already built on push: only pull requests
+  # from forks run here (see the `versionning` job), so they get CI too.
+  pull_request:
 
 jobs:
   versionning:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -73,6 +77,8 @@ jobs:
       run: dotnet test Tests/Tests.csproj -c Release --verbosity normal
 
   publish:
+    # Pull requests from forks get no secrets: never publish from a pull request.
+    if: github.event_name == 'push'
     needs:
     - versionning
     - runTests
@@ -115,7 +121,9 @@ jobs:
       id: buildx
       uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3
 
+    # Pull requests from forks get no secrets: build the image, but do not log in nor push.
     - name: login
+      if: github.event_name == 'push'
       uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3
       with:
         username: ${{ secrets.DOCKER_HUB_LOGIN }}
@@ -132,6 +140,6 @@ jobs:
         platforms: |
           linux/arm64
           linux/amd64
-        push: true
+        push: ${{ github.event_name == 'push' }}
         tags: |
             dockerhubaneo/armonik-dynamic-dotnet-worker:${{ needs.versionning.outputs.version }}
